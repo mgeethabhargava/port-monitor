@@ -1,23 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Building PortMonitor (Linux Standalone Binary) ==="
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
-if ! python3 -c "import tkinter" 2>/dev/null; then
-    echo "Error: python3-tk is missing. Install it first:"
-    echo "  Debian/Ubuntu: sudo apt update && sudo apt install -y python3-tk python3-venv"
-    echo "  Fedora:        sudo dnf install -y python3-tkinter"
-    echo "  Arch:          sudo pacman -S tk"
+TARGET_PY="port_monitor_gui.py"
+VENV_DIR=".venv"
+
+if [ ! -f "$TARGET_PY" ]; then
+    echo "Error: $TARGET_PY not found in $SCRIPT_DIR" >&2
     exit 1
 fi
 
-python3 -m venv .build_venv
-source .build_venv/bin/activate
-pip install --upgrade pip psutil pyinstaller
+echo "[1/4] Updating apt and installing Tkinter + build dependencies..."
+sudo apt update
+sudo apt install -y python3-tk python3-venv python3-pip binutils
 
-pyinstaller --noconfirm --clean --onefile --windowed --name PortMonitor port_monitor_gui.py
+echo "[2/4] Setting up virtual environment ($VENV_DIR)..."
+# If an old .venv was moved/broken or had stale paths, recreate it cleanly
+if [ -d "$VENV_DIR" ] && [ ! -x "$VENV_DIR/bin/python" ]; then
+    echo "Removing broken/stale virtual environment at $VENV_DIR..."
+    rm -rf "$VENV_DIR"
+fi
 
-chmod +x dist/PortMonitor
+if [ ! -d "$VENV_DIR" ]; then
+    python3 -m venv "$VENV_DIR"
+fi
+
+# Temporarily disable nounset (-u) while sourcing venv activate scripts,
+# since older activate/deactivate scripts may read unset variables (e.g., VIRTUAL_ENV_PROMPT).
+set +u
+# shellcheck disable=SC1091
+source "$VENV_DIR/bin/activate"
+set -u
+
+# Ensure VIRTUAL_ENV points to the current directory if the folder was moved
+export VIRTUAL_ENV="$SCRIPT_DIR/$VENV_DIR"
+
+echo "[3/4] Installing psutil and pyinstaller..."
+pip install --upgrade pip
+pip install psutil pyinstaller
+
+echo "[4/4] Building standalone executable with PyInstaller..."
+pyinstaller --onefile --clean "$TARGET_PY"
+
 echo ""
-echo "SUCCESS! Linux executable created at: dist/PortMonitor"
-echo "Run it with: ./dist/PortMonitor"
+echo "Done! Executable created at: $SCRIPT_DIR/dist/port_monitor_gui"
+echo "Run it in a GUI session with: ./dist/port_monitor_gui"
+echo "Or from terminal with root:  sudo -E ./dist/port_monitor_gui"
